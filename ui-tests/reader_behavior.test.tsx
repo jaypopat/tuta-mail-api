@@ -471,8 +471,11 @@ describe("Tuta Mail reader", () => {
     ]);
 
     const { user } = setup(transport);
-    await openedOn("Receipts");
+    await openedOn("All Mail");
     await screen.findByText("3 emails cached");
+    expect(within(messagesPane()).getByText("IndiGo Flight 6E-204")).toBeInTheDocument();
+    expect(within(messagesPane()).getByText("Invoice December")).toBeInTheDocument();
+    expect(transport.count("listMessages")).toBe(0);
 
     const listCallsBefore = transport.count("listMessages");
     const searchCallsBefore = transport.count("searchMessages");
@@ -503,8 +506,10 @@ describe("Tuta Mail reader", () => {
   it("moves a message to another folder via m and deletes a message via #, rolling back on error", async () => {
     const transport = mailbox().enableIndex();
     const { user } = setup(transport);
-    await openedOn("Receipts");
+    await openedOn("All Mail");
     await screen.findByText("6 emails cached");
+    await user.click(folderButton("Receipts"));
+    await openedOn("Receipts");
 
     await user.click(await within(messagesPane()).findByRole("button", { name: /Invoice December/ }));
     await waitFor(() => expect(readerHeading()).toHaveTextContent("Invoice December"));
@@ -546,8 +551,10 @@ describe("Tuta Mail reader", () => {
     const archive = folder("arch", "Archive", { kind: "archive", is_system: true });
     transport.addFolder(archive, []);
     const { user } = setup(transport);
-    await openedOn("Receipts");
+    await openedOn("All Mail");
     await screen.findByText("6 emails cached");
+    await user.click(folderButton("Receipts"));
+    await openedOn("Receipts");
 
     // Opening unread "Invoice December" auto-marks it read.
     await user.click(await within(messagesPane()).findByRole("button", { name: /Invoice December/ }));
@@ -584,5 +591,36 @@ describe("Tuta Mail reader", () => {
     await user.click(folderButton("Taxes 2026"));
     await openedOn("Taxes 2026");
     expect(within(messagesPane()).getByText("Invoice December")).toBeInTheDocument();
+  });
+
+  it("overrides a saved empty Inbox with All Mail and collapses nested folders and sections", async () => {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ lastFolderId: inbox.id, lastMessageId: null, favoriteFolderIds: [], preferPlainText: false }),
+    );
+    const transport = new FakeTransport().enableIndex();
+    const child = folder("work-q4", "Q4", { parent_id: work.id, path: "Work/Q4", depth: 1 });
+    transport.addFolder(inbox, []);
+    transport.addFolder(work, [summary("W:1", { subject: "Quarterly plan", folder_id: work.id })]);
+    transport.addFolder(child, [summary("Q:1", { subject: "Q4 Budget", folder_id: child.id })]);
+
+    const { user } = setup(transport);
+    await openedOn("All Mail");
+    await screen.findByText("2 emails cached");
+    expect(within(messagesPane()).getByText("Q4 Budget")).toBeInTheDocument();
+
+    const nav = screen.getByRole("navigation", { name: "Folders" });
+    expect(within(nav).getByRole("button", { name: /^Q4/ })).toBeInTheDocument();
+
+    await user.click(within(nav).getByRole("button", { name: "Collapse Work" }));
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Q4/ })).not.toBeInTheDocument());
+
+    await user.click(within(nav).getByRole("button", { name: "Expand Work" }));
+    expect(await within(nav).findByRole("button", { name: /^Q4/ })).toBeInTheDocument();
+
+    // Collapse the Mailboxes section to hide empty system folders.
+    expect(within(nav).getByRole("button", { name: /^Inbox/ })).toBeInTheDocument();
+    await user.click(within(nav).getByRole("button", { name: "Mailboxes" }));
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Inbox/ })).not.toBeInTheDocument());
   });
 });

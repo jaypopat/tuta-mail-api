@@ -11,7 +11,17 @@ import type {
   ThreadResponse,
 } from "./schemas.js";
 import { classifyError, type MailError, type MailTransport } from "./transport-contract.js";
-import { decodeBase64ToBytes, loadPrefs, pickInitialFolder, savePrefs, triggerFileDownload, type Prefs } from "./utils.js";
+import {
+  ALL_MAIL_FOLDER_ID,
+  decodeBase64ToBytes,
+  loadPrefs,
+  pickInitialFolderId,
+  savePrefs,
+  triggerFileDownload,
+  type Prefs,
+} from "./utils.js";
+
+export { ALL_MAIL_FOLDER_ID };
 
 export const PAGE_SIZE = 50;
 export const INDEX_PER_FOLDER = 500;
@@ -72,6 +82,7 @@ export interface MailState {
   refreshingFolders: boolean;
   error: MailError | null;
   activeFolderId: string | null;
+  allMailScrollTop: number;
   folderPages: Map<string, FolderPage>;
   folderStatus: FolderStatus;
   unreadOnly: boolean;
@@ -152,6 +163,7 @@ export function initialMailState(prefs: Pick<Prefs, "favoriteFolderIds" | "prefe
     refreshingFolders: false,
     error: null,
     activeFolderId: null,
+    allMailScrollTop: 0,
     folderPages: new Map(),
     folderStatus: "idle",
     unreadOnly: false,
@@ -190,9 +202,36 @@ export function usablePage(page: FolderPage | undefined, unreadOnly: boolean): F
   return undefined;
 }
 
+export function allMailItems(state: MailState): MessageSummary[] {
+  const excluded = new Set(
+    state.folders
+      .filter((f) => f.kind === "trash" || f.kind === "spam" || f.kind === "all" || f.is_label)
+      .map((f) => f.id),
+  );
+  const seen = new Set<string>();
+  const items: MessageSummary[] = [];
+  for (const [folderId, page] of state.folderPages.entries()) {
+    if (excluded.has(folderId)) continue;
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      if (state.unreadOnly && !item.unread) continue;
+      seen.add(item.id);
+      items.push(item.folder_id ? item : { ...item, folder_id: folderId });
+    }
+  }
+  items.sort((a, b) => {
+    const ta = a.received_at ? Date.parse(a.received_at) || 0 : 0;
+    const tb = b.received_at ? Date.parse(b.received_at) || 0 : 0;
+    if (tb !== ta) return tb - ta;
+    return b.id.localeCompare(a.id);
+  });
+  return items;
+}
+
 export function visibleItems(state: MailState): MessageSummary[] {
   if (state.search) return state.search.items;
   if (!state.activeFolderId) return [];
+  if (state.activeFolderId === ALL_MAIL_FOLDER_ID) return allMailItems(state);
   return usablePage(state.folderPages.get(state.activeFolderId), state.unreadOnly)?.items ?? [];
 }
 
@@ -294,7 +333,8 @@ export function mailReducer(state: MailState, action: MailAction): MailState {
         });
       }
       const activeReady =
-        state.activeFolderId !== null && usablePage(folderPages.get(state.activeFolderId), state.unreadOnly) !== undefined;
+        state.activeFolderId === ALL_MAIL_FOLDER_ID ||
+        (state.activeFolderId !== null && usablePage(folderPages.get(state.activeFolderId), state.unreadOnly) !== undefined);
       return {
         ...state,
         boot: "ready",
@@ -321,7 +361,14 @@ export function mailReducer(state: MailState, action: MailAction): MailState {
       return {
         ...state,
         activeFolderId: action.folderId,
-        folderStatus: action.instant ? "idle" : statusForCached(state, action.folderId, state.unreadOnly),
+        folderStatus:
+          action.folderId === ALL_MAIL_FOLDER_ID
+            ? state.indexStatus === "ready"
+              ? "idle"
+              : "loading"
+            : action.instant
+              ? "idle"
+              : statusForCached(state, action.folderId, state.unreadOnly),
         search: null,
         selectedMessageId: null,
         messageError: null,
@@ -346,15 +393,20 @@ export function mailReducer(state: MailState, action: MailAction): MailState {
       return { ...state, folderStatus: cached ? "idle" : "error", error: cached ? action.error : null };
     }
     case "scrollSaved": {
+      if (action.folderId === ALL_MAIL_FOLDER_ID) {
+        if (state.allMailScrollTop === action.scrollTop) return state;
+        return { ...state, allMailScrollTop: action.scrollTop };
+      }
       const page = state.folderPages.get(action.folderId);
       if (!page || page.scrollTop === action.scrollTop) return state;
       return { ...state, folderPages: withEntry(state.folderPages, action.folderId, { ...page, scrollTop: action.scrollTop }) };
     }
     case "unreadOnlyToggled": {
       const unreadOnly = !state.unreadOnly;
-      const basePage = state.activeFolderId ? state.folderPages.get(state.activeFolderId) : undefined;
+      const isAllMail = state.activeFolderId === ALL_MAIL_FOLDER_ID;
+      const basePage = state.activeFolderId && !isAllMail ? state.folderPages.get(state.activeFolderId) : undefined;
       const localReady =
-        state.indexStatus === "ready" && basePage !== undefined && !basePage.unreadOnly && !basePage.hasMore;
+        isAllMail || (state.indexStatus === "ready" && basePage !== undefined && !basePage.unreadOnly && !basePage.hasMore);
       const folderStatus =
         state.activeFolderId && !localReady
           ? statusForCached(state, state.activeFolderId, unreadOnly)
@@ -727,13 +779,13 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
         dispatch({ type: "indexLoaded", index, now: lastSyncRef.current, replace: refresh });
         if (!current().activeFolderId) {
           const all = [...index.folders, ...index.labels];
-          const first = pickInitialFolder(all, saved.lastFolderId, current().favoriteFolderIds);
-          if (first) openFolder(first.id, first.id === saved.lastFolderId ? saved.lastMessageId : null);
+          const firstId = pickInitialFolderId(all, saved.lastFolderId, current().favoriteFolderIds, true);
+          if (firstId) openFolder(firstId, firstId === saved.lastFolderId ? saved.lastMessageId : null);
         } else {
           const s = current();
           const restore = s.activeFolderId === saved.lastFolderId ? saved.lastMessageId : null;
-          const activePage = s.activeFolderId ? usablePage(s.folderPages.get(s.activeFolderId), s.unreadOnly) : undefined;
-          if (restore && !s.selectedMessageId && activePage?.items.some((m) => m.id === restore)) {
+          const activeItems = visibleItems(s);
+          if (restore && !s.selectedMessageId && activeItems.some((m) => m.id === restore)) {
             api.selectMessage(restore, { showReader: false });
           }
         }
@@ -777,8 +829,13 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
         dispatch({ type: "foldersLoaded", folders: response.folders, labels: response.labels });
         if (current().activeFolderId) return;
         const all = [...response.folders, ...response.labels];
-        const first = pickInitialFolder(all, saved.lastFolderId, current().favoriteFolderIds);
-        if (first) openFolder(first.id, first.id === saved.lastFolderId ? saved.lastMessageId : null);
+        const firstId = pickInitialFolderId(
+          all,
+          saved.lastFolderId,
+          current().favoriteFolderIds,
+          Boolean(transport.getMailboxIndex),
+        );
+        if (firstId) openFolder(firstId, firstId === saved.lastFolderId ? saved.lastMessageId : null);
       } catch (error) {
         if (req === foldersReq) dispatch({ type: "foldersFailed", error: classifyError(error) });
       }
@@ -786,6 +843,13 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
 
     function openFolder(folderId: string, restoreMessageId: string | null = null) {
       const s = current();
+      if (folderId === ALL_MAIL_FOLDER_ID) {
+        dispatch({ type: "folderOpened", folderId, instant: s.indexStatus === "ready" });
+        if (restoreMessageId && allMailItems(current()).some((m) => m.id === restoreMessageId)) {
+          api.selectMessage(restoreMessageId, { showReader: false });
+        }
+        return;
+      }
       const cached = usablePage(s.folderPages.get(folderId), s.unreadOnly);
       const instant = s.indexStatus === "ready" && cached !== undefined;
       dispatch({ type: "folderOpened", folderId, instant });
@@ -890,7 +954,7 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
         dispatch({ type: "errorDismissed" });
         void loadFolders(true);
         void loadIndex(true);
-        if (!s.activeFolderId) return;
+        if (!s.activeFolderId || s.activeFolderId === ALL_MAIL_FOLDER_ID) return;
         dispatch({ type: "folderRefreshing" });
         void loadPage(s.activeFolderId, { mode: "merge", unreadOnly: s.unreadOnly, refresh: true });
         if (s.search) {
@@ -916,9 +980,10 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
       toggleUnreadOnly() {
         const s = current();
         const unreadOnly = !s.unreadOnly;
-        const basePage = s.activeFolderId ? s.folderPages.get(s.activeFolderId) : undefined;
+        const isAllMail = s.activeFolderId === ALL_MAIL_FOLDER_ID;
+        const basePage = s.activeFolderId && !isAllMail ? s.folderPages.get(s.activeFolderId) : undefined;
         const localReady =
-          s.indexStatus === "ready" && basePage !== undefined && !basePage.unreadOnly && !basePage.hasMore;
+          isAllMail || (s.indexStatus === "ready" && basePage !== undefined && !basePage.unreadOnly && !basePage.hasMore);
         dispatch({ type: "unreadOnlyToggled" });
         if (!s.activeFolderId || localReady) return;
         const cached = usablePage(s.folderPages.get(s.activeFolderId), unreadOnly);
@@ -936,6 +1001,25 @@ export function useMailReader(transport: MailTransport): { state: MailState; act
           return;
         }
         dispatch({ type: "searchStarted", folderId, filters });
+        if (folderId === ALL_MAIL_FOLDER_ID) {
+          searchReq += 1;
+          const pool = allMailItems({ ...s, unreadOnly: false });
+          const items = filterLocalMessages(pool, filters);
+          dispatch({
+            type: "searchLoaded",
+            append: false,
+            response: {
+              folder_id: folderId,
+              folder_name: "All Mail",
+              items,
+              next_cursor: null,
+              has_more: false,
+              scanned: pool.length,
+              stopped_reason: "end_of_folder",
+            },
+          });
+          return;
+        }
         const basePage = s.folderPages.get(folderId);
         if (s.indexStatus === "ready" && basePage && !basePage.unreadOnly && !basePage.hasMore) {
           searchReq += 1;

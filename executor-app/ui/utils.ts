@@ -1,5 +1,7 @@
 import type { Address, Folder } from "./schemas.js";
 
+export const ALL_MAIL_FOLDER_ID = "__all__";
+
 function firstOf(folders: Folder[], favoriteIds: readonly string[], match: (folder: Folder) => boolean): Folder | undefined {
   const candidates = folders.filter(match);
   return candidates.find((folder) => favoriteIds.includes(folder.id)) ?? candidates[0];
@@ -18,6 +20,23 @@ export function pickInitialFolder(
     folders.find((folder) => folder.kind === "inbox") ??
     folders[0]
   );
+}
+
+export function pickInitialFolderId(
+  folders: Folder[],
+  savedFolderId: string | null,
+  favoriteIds: readonly string[],
+  allowAllMail: boolean,
+): string | undefined {
+  if (allowAllMail) {
+    if (savedFolderId === ALL_MAIL_FOLDER_ID) return ALL_MAIL_FOLDER_ID;
+    const saved = savedFolderId ? folders.find((folder) => folder.id === savedFolderId) : undefined;
+    if (saved && !(saved.kind === "inbox" && (saved.unread_count ?? 0) === 0)) {
+      return saved.id;
+    }
+    return folders.length > 0 ? ALL_MAIL_FOLDER_ID : undefined;
+  }
+  return pickInitialFolder(folders, savedFolderId, favoriteIds)?.id;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

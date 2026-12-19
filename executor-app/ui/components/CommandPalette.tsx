@@ -9,6 +9,7 @@ import {
   ImageOff,
   Inbox,
   Keyboard,
+  Layers,
   Loader2,
   Mail,
   MailOpen,
@@ -26,7 +27,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Folder, MessageSummary } from "../schemas.js";
-import { readerView, type MailActions, type MailState } from "../store.js";
+import { ALL_MAIL_FOLDER_ID, readerView, type MailActions, type MailState } from "../store.js";
 import { formatCompactDate, senderLabel } from "../utils.js";
 import { Badge } from "./ui/badge.js";
 import {
@@ -271,9 +272,19 @@ export function CommandPalette({
     }
 
     if (allFolders.length > 0) {
-      result.push({
-        value: "Folders & Labels",
-        items: allFolders.map((folder) => {
+      const folderItems: PaletteItem[] = [
+        {
+          id: `folder:${ALL_MAIL_FOLDER_ID}`,
+          searchText: "folder all mail unified everything",
+          onSelect: () => actions.openFolder(ALL_MAIL_FOLDER_ID),
+          render: () => (
+            <>
+              <Layers className="size-4" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">All Mail</span>
+            </>
+          ),
+        },
+        ...allFolders.map((folder) => {
           const pinned = state.favoriteFolderIds.includes(folder.id);
           const unread = folder.unread_count ?? 0;
           return {
@@ -299,7 +310,8 @@ export function CommandPalette({
             ),
           };
         }),
-      });
+      ];
+      result.push({ value: "Folders & Labels", items: folderItems });
     }
 
     if (trimmed === "" && messageGroup) {

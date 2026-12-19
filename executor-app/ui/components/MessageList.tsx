@@ -2,7 +2,7 @@ import { Archive, Command, FolderInput, Lock, Mail, MailOpen, Paperclip, Refresh
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MessageSummary } from "../schemas.js";
-import { usablePage, visibleItems, type MailActions, type MailState, type SearchFilters } from "../store.js";
+import { ALL_MAIL_FOLDER_ID, usablePage, visibleItems, type MailActions, type MailState, type SearchFilters } from "../store.js";
 import { formatCompactDate, senderLabel } from "../utils.js";
 import { Badge } from "./ui/badge.js";
 import { Button } from "./ui/button.js";
@@ -38,7 +38,17 @@ function Chip({ label, pressed, onClick }: { label: string; pressed: boolean; on
   );
 }
 
-function SearchBar({ actions, searchRef, active }: { actions: MailActions; searchRef: Props["searchRef"]; active: boolean }) {
+function SearchBar({
+  actions,
+  searchRef,
+  active,
+  placeholder,
+}: {
+  actions: MailActions;
+  searchRef: Props["searchRef"];
+  active: boolean;
+  placeholder: string;
+}) {
   const [filters, setFilters] = useState<SearchFilters>({ q: "", unread: false, hasAttachments: false });
   const submitted = useRef(filters);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,8 +110,8 @@ function SearchBar({ actions, searchRef, active }: { actions: MailActions; searc
               actions.search(filters);
             }
           }}
-          placeholder="Search this folder"
-          aria-label="Search this folder"
+          placeholder={placeholder}
+          aria-label={placeholder}
           className="bg-card/70 pr-8 pl-8 [&::-webkit-search-cancel-button]:hidden"
         />
         {engaged && (
@@ -148,6 +158,7 @@ function Row({
   message,
   selected,
   canArchive,
+  folderTag,
   onSelect,
   onArchive,
   onMove,
@@ -157,6 +168,7 @@ function Row({
   message: MessageSummary;
   selected: boolean;
   canArchive: boolean;
+  folderTag?: string;
   onSelect: () => void;
   onArchive: () => void;
   onMove: () => void;
@@ -196,6 +208,11 @@ function Row({
           <span className={`min-w-0 flex-1 truncate text-[12.5px] ${message.unread ? "text-foreground/95" : "text-muted-foreground"}`}>
             {message.subject || "(no subject)"}
           </span>
+          {folderTag && (
+            <span className="max-w-[96px] shrink-0 truncate rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              {folderTag}
+            </span>
+          )}
           {message.has_attachments && (
             <Badge
               variant="outline"
@@ -272,10 +289,16 @@ export function MessageList({ state, actions, searchRef, onOpenPalette, onMoveMe
   const scrollPosRef = useRef(0);
   const pagesRef = useRef(state.folderPages);
   pagesRef.current = state.folderPages;
+  const allMailScrollRef = useRef(state.allMailScrollTop);
+  allMailScrollRef.current = state.allMailScrollTop;
   const folderId = state.activeFolderId;
-  const folder = [...state.folders, ...state.labels].find((f) => f.id === folderId);
-  const canArchive = folder?.kind !== "archive" && state.folders.some((f) => f.kind === "archive");
-  const page = folderId ? usablePage(state.folderPages.get(folderId), state.unreadOnly) : undefined;
+  const isAllMail = folderId === ALL_MAIL_FOLDER_ID;
+  const allFolders = [...state.folders, ...state.labels];
+  const folderById = new Map(allFolders.map((f) => [f.id, f]));
+  const folder = folderId ? folderById.get(folderId) : undefined;
+  const archiveFolder = state.folders.find((f) => f.kind === "archive");
+  const hasArchive = archiveFolder !== undefined;
+  const page = folderId && !isAllMail ? usablePage(state.folderPages.get(folderId), state.unreadOnly) : undefined;
   const items = visibleItems(state);
   const search = state.search;
   const busy = state.folderStatus === "refreshing" || state.refreshingFolders;
@@ -284,7 +307,7 @@ export function MessageList({ state, actions, searchRef, onOpenPalette, onMoveMe
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || !folderId) return;
-    const restored = pagesRef.current.get(folderId)?.scrollTop ?? 0;
+    const restored = folderId === ALL_MAIL_FOLDER_ID ? allMailScrollRef.current : (pagesRef.current.get(folderId)?.scrollTop ?? 0);
     element.scrollTop = restored;
     scrollPosRef.current = restored;
     return () => actions.saveScroll(folderId, scrollPosRef.current);
@@ -336,7 +359,7 @@ export function MessageList({ state, actions, searchRef, onOpenPalette, onMoveMe
           </TooltipContent>
         </Tooltip>
         <h1 className="min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-tight text-foreground">
-          {folder?.name ?? "Mail"}
+          {isAllMail ? "All Mail" : (folder?.name ?? "Mail")}
         </h1>
         {busy && <RefreshCw className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />}
         {showCompactPalette && (
@@ -361,7 +384,13 @@ export function MessageList({ state, actions, searchRef, onOpenPalette, onMoveMe
           Unread only
         </Button>
       </header>
-      <SearchBar key={folderId ?? "none"} actions={actions} searchRef={searchRef} active={search !== null} />
+      <SearchBar
+        key={folderId ?? "none"}
+        actions={actions}
+        searchRef={searchRef}
+        active={search !== null}
+        placeholder={isAllMail ? "Search all mail" : "Search this folder"}
+      />
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -371,19 +400,24 @@ export function MessageList({ state, actions, searchRef, onOpenPalette, onMoveMe
       >
         {body ?? (
           <ul aria-label={search ? "Search results" : "Message list"}>
-            {items.map((message) => (
-              <Row
-                key={message.id}
-                message={message}
-                selected={message.id === state.selectedMessageId}
-                canArchive={canArchive}
-                onSelect={() => actions.selectMessage(message.id)}
-                onArchive={() => actions.archiveMessage(message.id)}
-                onMove={() => onMoveMessage(message.id)}
-                onToggleUnread={() => actions.toggleMessageUnread(message.id)}
-                onDelete={() => actions.deleteMessage(message.id)}
-              />
-            ))}
+            {items.map((message) => {
+              const messageFolder = message.folder_id ? folderById.get(message.folder_id) : undefined;
+              const rowCanArchive = hasArchive && (isAllMail ? messageFolder?.kind !== "archive" : folder?.kind !== "archive");
+              return (
+                <Row
+                  key={message.id}
+                  message={message}
+                  selected={message.id === state.selectedMessageId}
+                  canArchive={rowCanArchive}
+                  folderTag={isAllMail ? messageFolder?.name : undefined}
+                  onSelect={() => actions.selectMessage(message.id)}
+                  onArchive={() => actions.archiveMessage(message.id)}
+                  onMove={() => onMoveMessage(message.id)}
+                  onToggleUnread={() => actions.toggleMessageUnread(message.id)}
+                  onDelete={() => actions.deleteMessage(message.id)}
+                />
+              );
+            })}
           </ul>
         )}
         {search && search.status !== "loading" && items.length > 0 && (
