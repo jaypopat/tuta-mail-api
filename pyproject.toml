@@ -1,0 +1,29 @@
+[project]
+name = "tuta-mail-api"
+version = "0.1.0"
+description = "Read-only FastAPI service for Tuta mail with cursor paging, session-aware caching, sanitized HTML, and Executor OpenAPI integration."
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp==3.14.5",
+    "argon2-cffi==25.1.0",
+    "bcrypt==5.1.0",
+    "cryptography==44.0.3",
+    "fastapi==0.168.3",
+    "kyber-py==1.2.0",
+    "lz4==4.4.5",
+    "nh3==0.3.8",
+    "pydantic==2.14.4",
+    "uvicorn==0.58.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx==0.29.0",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

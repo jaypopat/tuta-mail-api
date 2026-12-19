@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pytest pytest-asyncio httpx
+      - run: pytest -q -W error
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            ui-tests/package-lock.json
+            web/package-lock.json
+      - name: Install and test UI suite
+        run: |
+          npm --prefix executor-app install --no-package-lock
+          npm --prefix ui-tests ci
+          npm --prefix ui-tests run typecheck
+          npm --prefix ui-tests test
+      - name: Typecheck executor-app
+        run: |
+          npx --prefix ui-tests tsc --noEmit --strict --jsx react-jsx --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck executor-app/index.ts executor-app/openapi.ts executor-app/ui/main.tsx
+      - name: Typecheck and build standalone web UI
+        run: |
+          npm --prefix web ci
+          npm --prefix web run typecheck
+          npm --prefix web run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t tuta-mail-api:ci .

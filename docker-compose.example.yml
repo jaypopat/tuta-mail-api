@@ -1,0 +1,28 @@
+services:
+  tuta-mail-api:
+    build: .
+    image: tuta-mail-api:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Bound to localhost by default. Expose only over a private network (Tailscale, VPN, LAN)
+    # or behind an authenticated HTTPS reverse proxy.
+    ports:
+      - "127.0.0.1:8767:8767"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8767/health').status==200 else 1)"
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 15s

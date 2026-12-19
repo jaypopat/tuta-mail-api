@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+.env
+executor-app/node_modules/
+ui-tests/node_modules/
+web/node_modules/
+web/dist/
+web-dist/
